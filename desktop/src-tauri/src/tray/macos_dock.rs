@@ -14,17 +14,8 @@ pub(super) struct Dock {
 pub fn prepare(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let defaults =
         Defaults::new(app.config().identifier.clone()).map_err(|_| "dock_defaults_unavailable")?;
-    // Seed the preference before the new app creates any data. An upgrade from
-    // either the old Defaults storage or the current profile keeps its tray mode.
-    let hidden = defaults
-        .initialize_boolean(HIDDEN, |has_preferences| {
-            has_preferences
-                || app
-                    .path()
-                    .app_config_dir()
-                    .map_or(true, |path| path.try_exists().unwrap_or(true))
-        })
-        .unwrap_or(true);
+    // Keep any explicit preference. New installations live in the menu bar.
+    let hidden = defaults.initialize_boolean(HIDDEN, |_| true).unwrap_or(true);
     let visible = !hidden;
     // The bundle starts as an agent so a saved hidden icon doesn't flash at launch.
     app.set_activation_policy(if visible {

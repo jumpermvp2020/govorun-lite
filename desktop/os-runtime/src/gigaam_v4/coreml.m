@@ -14,10 +14,21 @@
 @implementation GovorunAcousticEncoder
 @end
 
+static id<MTLDevice> supportedCoreMLDevice(void) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    // Core ML aborts in BNNS during GigaAM v4 prediction on this configuration.
+    if (version.majorVersion == 26 && version.minorVersion == 5 &&
+        [device.name isEqualToString:@"Apple M1 Pro"]) {
+        return nil;
+    }
+    return device;
+}
+
 bool govorun_coreml_device(char *name, size_t capacity) {
     @autoreleasepool {
         if (@available(macOS 15.0, *)) {
-            id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+            id<MTLDevice> device = supportedCoreMLDevice();
             return device && [device.name getCString:name maxLength:capacity encoding:NSUTF8StringEncoding];
         }
         return false;
@@ -27,6 +38,7 @@ bool govorun_coreml_device(char *name, size_t capacity) {
 void *govorun_coreml_open(const char *path) {
     @autoreleasepool {
         if (@available(macOS 15.0, *)) {
+            if (!supportedCoreMLDevice()) return NULL;
             NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path] isDirectory:YES];
             MLModelConfiguration *config = [[MLModelConfiguration alloc] init];
             config.computeUnits = MLComputeUnitsCPUAndGPU;
