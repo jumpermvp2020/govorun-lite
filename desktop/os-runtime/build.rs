@@ -1,5 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=GOVORUN_SHERPA_RUNTIME");
+    println!("cargo:rerun-if-env-changed=GOVORUN_METAL_RUNTIME");
+    println!("cargo:rustc-check-cfg=cfg(govorun_metal)");
     if std::env::var_os("CARGO_FEATURE_ASR").is_none()
         || std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
     {
@@ -14,6 +16,16 @@ fn main() {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         println!("cargo:rerun-if-changed=src/gigaam_v4/coreml.m");
+        if let Some(runtime) = std::env::var_os("GOVORUN_METAL_RUNTIME") {
+            let header = std::path::Path::new(&runtime).join("include/transcribe.h");
+            cc::Build::new()
+                .file("src/gigaam_v4/metal.c")
+                .include(header.parent().unwrap())
+                .compile("govorun_v4_metal");
+            println!("cargo:rustc-cfg=govorun_metal");
+            println!("cargo:rerun-if-changed={}", header.display());
+            println!("cargo:rerun-if-changed=src/gigaam_v4/metal.c");
+        }
     }
     // Supplied by the private build/packaging gate; no model or native binary
     // is committed or downloaded by this adapter.

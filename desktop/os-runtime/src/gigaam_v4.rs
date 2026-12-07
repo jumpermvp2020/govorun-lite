@@ -1,4 +1,4 @@
-//! GigaAM v4 RNN-T. Only the acoustic encoder changes with the compute device.
+//! GigaAM v4 RNN-T backends and ONNX fallback.
 use crate::recognition::{Cancellation, Failure};
 use ort::{
     session::Session as Graph,
@@ -15,6 +15,9 @@ pub(crate) use linux::installed_runtimes;
 #[cfg(target_os = "macos")]
 #[path = "gigaam_v4/macos.rs"]
 mod macos;
+#[cfg(all(target_os = "macos", govorun_metal))]
+#[path = "gigaam_v4/metal.rs"]
+mod metal;
 #[cfg(target_os = "windows")]
 #[path = "gigaam_v4/windows.rs"]
 mod windows;
@@ -49,6 +52,8 @@ enum Encoder {
     DirectMl(windows::Encoder),
     #[cfg(target_os = "macos")]
     CoreMl(macos::Encoder),
+    #[cfg(all(target_os = "macos", govorun_metal))]
+    Metal(metal::Session),
 }
 
 fn cpu_graph(path: &Path) -> Result<Graph, &'static str> {
@@ -72,6 +77,8 @@ impl Encoder {
             "openvino" => linux::OpenVinoEncoder::open(model, device, None).map(Self::OpenVino),
             #[cfg(target_os = "macos")]
             "coreml" => macos::Encoder::open(_runtime, model).map(Self::CoreMl),
+            #[cfg(all(target_os = "macos", govorun_metal))]
+            "metal" => metal::Session::open(_runtime).map(Self::Metal),
             #[cfg(target_os = "windows")]
             "directml" => windows::Encoder::open(
                 model,
@@ -92,6 +99,8 @@ impl Encoder {
             Self::DirectMl(encoder) => return encoder.encode(samples),
             #[cfg(target_os = "macos")]
             Self::CoreMl(encoder) => return encoder.encode(samples),
+            #[cfg(all(target_os = "macos", govorun_metal))]
+            Self::Metal(_) => return Err(Failure::Backend),
         };
         let waveform = TensorRef::from_array_view(([1, 1, samples.len()], samples))
             .map_err(|_| Failure::Decode)?;
@@ -204,15 +213,28 @@ impl Session {
         self.encoder.as_mut().ok_or(Failure::Backend)
     }
 
+    fn disable_accelerator(&mut self) {
+        self.encoder = None;
+        self.backend = "unavailable".into();
+        self.allow_fallback = false;
+    }
+
     fn fragment(&mut self, samples: &[f32], cancel: &Cancellation) -> Result<String, Failure> {
         if samples.len() < 320 || !samples.iter().any(|s| s.abs() >= 16.0 / 32768.0) {
             return Ok(String::new());
         }
+        #[cfg(all(target_os = "macos", govorun_metal))]
+        if let Some(Encoder::Metal(encoder)) = &mut self.encoder {
+            match encoder.decode(samples, cancel) {
+                Err(Failure::Backend) if self.allow_fallback && !cancel.is_cancelled() => {
+                    self.disable_accelerator();
+                }
+                result => return result,
+            }
+        }
         let (head, length) = match self.active_encoder()?.encode(samples) {
             Err(Failure::Backend) if self.allow_fallback && !cancel.is_cancelled() => {
-                self.encoder = None;
-                self.backend = "unavailable".into();
-                self.allow_fallback = false;
+                self.disable_accelerator();
                 let cpu = self.active_encoder()?;
                 if cancel.is_cancelled() {
                     return Err(Failure::Cancelled);
@@ -280,7 +302,10 @@ impl Session {
     fn accelerators(_runtime: &Path, _model: Option<&Path>) -> Vec<Device> {
         #[cfg(target_os = "macos")]
         {
-            macos::device(_runtime, _model).into_iter().collect()
+            let devices = macos::device(_runtime, _model).into_iter();
+            #[cfg(govorun_metal)]
+            let devices = metal::device(_runtime).into_iter().chain(devices);
+            devices.collect()
         }
         #[cfg(target_os = "windows")]
         {

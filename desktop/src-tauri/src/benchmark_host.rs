@@ -107,6 +107,7 @@ impl Ports for Physical {
             platform: std::env::consts::OS.into(),
             model: match (cfg!(feature = "gigaam-v4"), device.backend.as_str()) {
                 (true, "coreml") => "GigaAM v4 E2E RNN-T · Core ML + ONNX Runtime",
+                (true, "metal") => "GigaAM v4 E2E RNN-T · GGUF Q8_0 · Metal",
                 (true, "directml") => "GigaAM v4 E2E RNN-T · DirectML + ONNX Runtime",
                 (true, "cuda") => "GigaAM v4 E2E RNN-T · CUDA + ONNX Runtime",
                 (true, "openvino") => "GigaAM v4 E2E RNN-T · OpenVINO + ONNX Runtime",
